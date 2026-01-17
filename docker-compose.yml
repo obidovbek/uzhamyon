@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: uzhamyon-postgres
+    environment:
+      POSTGRES_USER: uzhamyon
+      POSTGRES_PASSWORD: uzhamyon_password
+      POSTGRES_DB: uzhamyon
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - uzhamyon-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uzhamyon"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: uzhamyon-backend
+    environment:
+      DATABASE_URL: postgresql://uzhamyon:uzhamyon_password@postgres:5432/uzhamyon
+      PORT: 3000
+      NODE_ENV: production
+      CORS_ORIGIN: http://localhost,http://admin.localhost
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - uzhamyon-network
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: uzhamyon-worker
+    environment:
+      DATABASE_URL: postgresql://uzhamyon:uzhamyon_password@postgres:5432/uzhamyon
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_SESSION_STRING: ${TELEGRAM_SESSION_STRING:-}
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    networks:
+      - uzhamyon-network
+    restart: unless-stopped
+
+  frontend-twa:
+    build:
+      context: ./frontend-twa
+      dockerfile: Dockerfile
+    container_name: uzhamyon-frontend-twa
+    ports:
+      - "5173:80"
+    networks:
+      - uzhamyon-network
+    restart: unless-stopped
+
+  frontend-admin:
+    build:
+      context: ./frontend-admin
+      dockerfile: Dockerfile
+    container_name: uzhamyon-frontend-admin
+    ports:
+      - "5174:80"
+    networks:
+      - uzhamyon-network
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    container_name: uzhamyon-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - frontend-twa
+      - frontend-admin
+    networks:
+      - uzhamyon-network
+    restart: unless-stopped
+
+networks:
+  uzhamyon-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
